@@ -32,9 +32,39 @@ DSH 使用的 pi-ai 在自定义 `openai-responses` 路由上默认**省略** `s
 
 插件的独立提示段要求简单问题直接答，复杂任务在关键操作前用普通可见文字说清检查目标，仅在新证据改变下一步或遇到重要阻碍时更新，结尾区分结果、证据和未验证事项。它不合成进度、不修改推理、输出上限或 verbosity，也不拦截响应流。Web 若配置为仅显示最终回复，已结束回合的中间文字可能被折叠；这与模型有没有发出正文是两件事。
 
-## 安装与启用提示
+## Session 内真实模型验收记录
 
-本包没有自动安装，也不通过 npm 公开发布。取得仓库工作树后，建议先用隔离 Profile 验证：将源码包复制到单独目录，在**副本**的 `cordis.patch.yml` 中将 `routes: []` 改为已核实的 Provider **路由 ID** 与模型 **请求 ID**，例如：
+插件提供 `/gpt-compat-acceptance` Host 命令，用于在当前 GPT Session 内临时启停提示适配并记录 Host / Session 证据：
+
+```text
+/gpt-compat-acceptance start       # 开始记录，并在本 Session 临时启用适配
+/gpt-compat-acceptance start off   # 开始记录，适配关闭，作为对照
+/gpt-compat-acceptance adapt off   # 记录期间切换为关闭
+/gpt-compat-acceptance adapt on    # 记录期间切换为启用
+/gpt-compat-acceptance report     # 输出带原生事件序号的报告
+/gpt-compat-acceptance stop       # 输出报告并清除本 Session 的临时状态
+```
+
+用 `start` 后在同一个 Session 正常发送测试任务；报告按原生 Session 序号列出用户消息、助手回复、工具调用/结果与回合结束，并比较 Agent 文本流和结算消息。参数值及工具结果正文不会复制到验收报告；完整回复与事件仍保存在 DSH 原生 Session。命令结果也由 Host 呈现在当前会话中。每条记录标出当时适配开关状态，切换和结束不会影响其他 Session。停止、插件卸载或 Host 重启会清除内存中的采集状态；插件路由配置保持原样。
+
+报告验证的是 Host 流和 Session 归档的一致性，不能单独证明屏幕上每段文字如何渲染或折叠。要完成视觉 UI 核对，仍需在实际桌面窗口观察。该功能只接收已配置 GPT 路由，不调用模型、不发起测试任务，也不修改 Provider、模型、推理强度或 Agent Loop。
+
+## 安装与配置
+
+插件不发布到 npm；从有权限的 GitHub 账户克隆仓库后，在 DSH Web Profile 安装本地工作树。macOS 上先按 DSH 官方方式启动 Web：`npx @deepseek-ai/dsh web`。这使用 `web` Profile，不启动 TUI。
+
+在另一个终端执行：
+
+```sh
+git clone https://github.com/OrekiDawson/dsh-gpt-compat.git "$HOME/src/dsh-gpt-compat"
+dsh plugin --profile web add "$HOME/src/dsh-gpt-compat"
+```
+
+随后在 Web UI 的 **Plugins** 页面启用 `dsh-gpt-compat`。本地 link 安装会引用该 checkout；更新源码后重启 Web Host 以加载新代码。插件要求 DSH `0.3.0-rc.3` 或 `0.3.0-rc.4`，超出范围不要豁免版本检查；先对照该版 API 并更新回归矩阵。
+
+插件默认 `routes: []`，启用后仍不向任何模型注入提示。要只对目标模型启用，编辑 Web Profile 的 `cordis.patch.yml`，在现有 `- insert:` 项中合并下列 bundle entry；保留文件里其他 patch：
+
+Web Profile 的文件路径为 `$DSH_HOME/profiles/web/cordis.patch.yml`；按 DSH 的实际 home 设置定位，不要用其他 Profile 的 patch 覆盖。
 
 ```yaml
 - insert:
@@ -46,12 +76,39 @@ DSH 使用的 pi-ai 在自定义 `openai-responses` 路由上默认**省略** `s
             model: gpt-example
 ```
 
-在 DSH 打开 **插件 → 添加插件**，选择含 `package.json` 的**副本目录**。确认插件启用后，用目标路由的新会话验证提示。目录安装会链接到该副本，安装后请保留目录。不要在插件补丁中填写 Base URL 或密钥；副本的本机配置不应提交到 Git。
+将示例里的 `provider` 换成现有 Provider **路由 ID**，将 `model` 换成该路由实际请求的 **model ID**。两者都区分大小写，插件以完整 ID 精确匹配。模型和 API 认证仍在 DSH 原有 **Settings → Models** 中配置；不要把 Base URL、密钥或现有用户 Provider 配置写进本仓库。
+
+### Bash `strict: false` 协议配置
+
+这项修复**不由插件代码启用**。对确认接受 Responses API `strict` 字段的 GPT 兼容端点，在 DSH Profile 的现有 `llm-pi-ai → config → providers → <路由> → models → <模型项>` 中，把以下字段合并进现有模型项：
+
+```yaml
+compat:
+  supportsStrictMode: true
+```
+
+保留该模型项其余配置，不要替换整份模型列表。这个字段表示端点接受 `strict` 属性；DSH 的 Responses 适配器据此在每个函数定义上发 `strict: false`，让 schema 可选字段保持可选。只用于接受该字段的 `openai-responses` 端点，不用于 DeepSeek Messages 或其他协议。独立模型项参考：[examples/openai-responses.model.yml](examples/openai-responses.model.yml)。
+
+该字段必须放在 Web Profile 当前生效的 `llm-pi-ai` 配置层；若部署工具维护现有模型项，就在那份配置里合并，避免在被覆盖的低优先级 patch 中创建重复配置。
+
+README 示例、`cordis.patch.yml` 和测试均不包含个人路径或凭据。仓库中的 `test/` key 字符串只用于离线固定 SSE fixture，值为合成占位符，不能用于认证。
+
+### 复现验收
+
+在 Web 新建一个目标 GPT Session，先确认 DSH Web 的模型选择器显示所需的 Provider 和模型，然后运行：
+
+```text
+/gpt-compat-acceptance start
+```
+
+完成简单问答、连续原生工具操作、长任务、无破坏性失败处理和最终文件交付后，运行 `report`，再运行 `stop`。同一 Session 可用 `adapt off` / `adapt on` 分段切换；干净的新回合或新 Session 更适合做启用/关闭对照。Host 报告记录原生事件序号、实时文本与归档对照；Web UI 的文字展示需另行人工核对。
+
+**当前验收状态：**本地 Session 契约测试已通过；完整真实模型沉默度验收尚未完成。离线固定 SSE CI 不产生真实模型证据，也不替代 Web 版真实任务与 UI 核验。
 
 ## 独立回滚
 
-- **P0-1**：在现有模型项中删除本次新增的 `compat.supportsStrictMode`；如果替换过原值，恢复原值。若网关拒绝 `strict` 字段或仍填满参数，先回滚，再对比脱敏出站定义和入站参数，不放宽 Host 验证。
-- **P0-2**：在插件管理器禁用或移除插件。禁用会停止新的提示注入，不会抹去会话中已保存的文本；干净对照请用新会话。
+- **插件适配和验收命令**：在 Web UI **Plugins** 页面禁用或移除 `dsh-gpt-compat`；若用 CLI 安装，可在 Web 关闭后运行 `dsh plugin --profile web remove dsh-gpt-compat`。`stop` 会清除当前 Session 临时覆盖；Host 重启也会清理进程内采集状态。禁用插件不会删除既有 Session 内容。
+- **Bash `strict: false`**：只删除本次新增的 `compat.supportsStrictMode`；如果原值被替换，恢复原值。若网关拒绝 `strict` 字段或参数仍被填满，先回滚，再比对脱敏出站 schema 和入站参数；不要放宽 Host 工具验证。
 
 ## 验收与复现
 
@@ -64,6 +121,8 @@ for fixture in rc3 rc4; do
   env -i PATH="$PATH" timeout 30s node test/smoke.mjs "$PWD/test/$fixture" || exit 1
 done
 ```
+
+GitHub Actions 在每次 push 和 pull request 上以 Node.js 26.15.0 运行相同的 `rc3` / `rc4` 矩阵，含 Session 契约、包内容、语法和固定 SSE 原生循环回归；CI 不调用真实模型。
 
 GitHub Actions 使用同一双版本矩阵。两个版本的测试均使用原生适配器、Agent Loop、工具注册和 Session，由本地固定 SSE 替代推理服务：
 

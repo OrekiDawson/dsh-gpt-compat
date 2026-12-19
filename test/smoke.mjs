@@ -108,7 +108,12 @@ async function partition(withPlugin, withWireFix) {
       const module = await import(pkg(name));
       await ctx.plugin(module.default ?? module, name==='dsh-sandbox-policy'?{mode:'danger-full-access'}:{});
     }
-    if (withPlugin) await ctx.plugin(compat, {routes:[gpt]});
+    if (withPlugin) {
+      // The offline harness does not mount DSH's human-command bundle; expose
+      // its narrow registration seam so the plugin can register its command.
+      ctx.provide('commands', { register: () => () => {} });
+      await ctx.plugin(compat, {routes:[gpt]});
+    }
     const profiles = resolveProfiles({[gpt.provider]:{
       api:'openai-responses',baseURL:base,transport:'sse',
       models:[{id:gpt.model,contextWindow:16000,maxTokens:256,reasoningEfforts:{high:'high'},
