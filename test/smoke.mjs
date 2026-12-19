@@ -41,19 +41,26 @@ const marker = 'For the selected GPT route';
 const text = (value) => ({ type: 'text', text: value });
 const sse = (type, value) => `event: ${type}\ndata: ${JSON.stringify({type, ...value})}\n\n`;
 function gptResponse(id, answer, label, name = 'echo_fixture') {
-  const item = label === undefined
-    ? { type:'message', id:`msg_${id}`, role:'assistant', status:'completed', content:[{type:'output_text', text:answer, annotations:[]}] }
-    : { type:'function_call', id:`fc_${id}`, call_id:`call_${id}`, name, arguments:JSON.stringify(name==='echo_fixture'?{label}:label), status:'completed' };
-  return sse('response.output_item.added', {output_index:0,item: label === undefined ? {...item,content:[]} : {...item,arguments:''}})
-    + (label === undefined ? sse('response.output_text.delta',{output_index:0,delta:answer}) : sse('response.function_call_arguments.delta',{output_index:0,delta:item.arguments}))
-    + sse('response.output_item.done', {output_index:0,item})
-    + sse('response.completed', {response:{id:`resp_${id}`,model:gpt.model,status:'completed',output:[item]}});
+  const items = [];
+  if (typeof answer === 'string') items.push({ type:'message', id:`msg_${id}`, role:'assistant', status:'completed', content:[{type:'output_text', text:answer, annotations:[]}] });
+  if (label !== undefined) items.push({ type:'function_call', id:`fc_${id}`, call_id:`call_${id}`, name, arguments:JSON.stringify(name==='echo_fixture'?{label}:label), status:'completed' });
+  return items.map((item, i) => {
+    const fields = {output_index:i};
+    const message = item.type === 'message';
+    const type = message ? 'response.output_text.delta' : 'response.function_call_arguments.delta';
+    const data = message ? answer : item.arguments;
+    const split = Math.ceil(data.length / 2);
+    return sse('response.output_item.added',{...fields,item:message ? {...item,content:[]} : {...item,arguments:''}})
+      + sse(type,{...fields,delta:data.slice(0,split)}) + sse(type,{...fields,delta:data.slice(split)})
+      + sse('response.output_item.done',{...fields,item});
+  }).join('') + sse('response.completed',{response:{id:`resp_${id}`,model:gpt.model,status:'completed',output:items}});
 }
 function gptRequest(id, answer, label, receipts = [], name) {
   queue.push({ url: `${base}/responses`, body: gptResponse(id,answer,label,name), check(body) {
     assert.equal(body.model,gpt.model);
     assert.equal(body.reasoning.effort,'high');
     assert.match(JSON.stringify(body.input ?? []),new RegExp(marker));
+    assert.match(JSON.stringify(body.input ?? []),/Keep simple answers concise/);
     const tool = body.tools.find(x=>x.name==='echo_fixture');
     assert.deepEqual(tool.parameters.required,['label']);
     assert.ok(body.tools.some(tool=>tool.name==='bash' && tool.parameters.required.includes('command')));
@@ -76,6 +83,7 @@ function deepseekRequest(observe,{id='ds', name, args, answer='deepseek-ok'}={})
     assert.ok(request.tools.some(tool=>tool.name==='bash'));
     assert.ok(request.tools.some(tool=>tool.name==='terminal_open'));
     assert.doesNotMatch(JSON.stringify(request),new RegExp(marker));
+    assert.doesNotMatch(JSON.stringify(request),/Keep simple answers concise/);
     observe(request);
   }});
 }
@@ -99,11 +107,21 @@ async function partition(withPlugin) {
       return [text(`receipt:${label}`)];
     }}));
     const harness = await mountAgentLoopTestHarness(ctx);
-    async function run(id, route, answer) {
+    async function run(id, route, answer, exchange = [answer]) {
       const agent = await harness.create(id,route);
       const done = Promise.withResolvers();
+      const durable = [];
+      const deltas = [];
       const dispose = ctx.on('session/event',(session,event)=>{
-        if(session===agent.session && event.type==='turn/end') done.resolve(event.data);
+        if (session !== agent.session) return;
+        if (event.type==='turn/end') done.resolve(event.data);
+        if (event.type==='tool/result') durable.push('tool-result');
+        if (event.type==='assistant/message') {
+          durable.push(...event.data.message.content.filter(b=>b.type==='text').map(b=>b.text));
+        }
+      });
+      const disposeStream = ctx.on('agent/assistant-stream', ({agent: subject, frame})=>{
+        if (subject===agent && frame.type==='chunk' && frame.chunk.type==='text-delta') deltas.push(frame.chunk.text);
       });
       try {
         agent.send(createUserMessage({content:[text('synthetic smoke input')],source:{kind:'human'}}),'next-turn',true);
@@ -115,21 +133,27 @@ async function partition(withPlugin) {
         await agent.whenIdle();
         assert.ok(agent.session.deriveMessages().some(m=>m.role==='assistant' && m.content.some(b=>b.type==='text' && b.text===answer)));
         assert.equal(queue.length,0);
-      } finally { dispose(); }
+        if (exchange) {
+          assert.deepEqual(durable,exchange);
+          assert.equal(deltas.join(''),exchange.filter(item=>item!=='tool-result').join(''));
+        }
+      } finally { disposeStream(); dispose(); }
     }
     const cliArgs={description:'Print fixture value without writing files',command:`printf '%s\\n' native-bash-ok`};
     if (withPlugin) {
       gptRequest('plain','plain-ok'); await run('plain',gpt,'plain-ok');
       gptRequest('one',null,'first'); gptRequest('one_end','one-ok',undefined,[['one','receipt:first']]);
-      await run('one',gpt,'one-ok');
-      gptRequest('two_a',null,'second'); gptRequest('two_b',null,'receipt:second',[['two_a','receipt:second']]);
+      await run('one',gpt,'one-ok',null);
+      const opener = 'I will check the initial value before deciding what to verify next.';
+      const update = 'The first receipt changes the next check; I will verify the derived value.';
+      gptRequest('two_a',opener,'second'); gptRequest('two_b',update,'receipt:second',[['two_a','receipt:second']]);
       gptRequest('two_end','two-ok',undefined,[['two_a','receipt:second'],['two_b','receipt:receipt:second']]);
-      await run('two',gpt,'two-ok');
+      await run('two',gpt,'two-ok',[opener,'tool-result',update,'tool-result','two-ok']);
       assert.deepEqual(executed,['first','second','receipt:second']);
       gptRequest('gpt_bash',null,cliArgs,[],'bash');
       gptRequest('gpt_pty',null,{type:'shell'},[['gpt_bash','native-bash-ok']],'terminal_open');
       gptRequest('gpt_finish','native-tools-ok',undefined,[['gpt_bash','native-bash-ok'],['gpt_pty','pty-']]);
-      await run('gpt-native-tools',gpt,'native-tools-ok');
+      await run('gpt-native-tools',gpt,'native-tools-ok',null);
     }
     let request;
     deepseekRequest(value=>{request=value;}); await run('deepseek',deepseek,'deepseek-ok');
@@ -141,11 +165,11 @@ async function partition(withPlugin) {
     deepseekRequest(body=>dsResults(body,[]),{id:'ds_bash',name:'bash',args:cliArgs});
     deepseekRequest(body=>dsResults(body,[['ds_bash','native-bash-ok']]),{id:'ds_pty',name:'terminal_open',args:{type:'shell'}});
     deepseekRequest(body=>dsResults(body,[['ds_bash','native-bash-ok'],['ds_pty','pty-']]),{answer:'native-tools-ok'});
-    await run('deepseek-native-tools',deepseek,'native-tools-ok');
+    await run('deepseek-native-tools',deepseek,'native-tools-ok',null);
     return request;
   } finally { await ctx.fiber.dispose(); }
 }
 const baseline = await partition(false);
 assert.deepEqual(await partition(true),baseline,'DeepSeek request changed');
 assert.equal(requests,17);
-console.log(`${version}: PASS text, one tool round, two tool rounds, GPT/DeepSeek native Bash and PTY; DeepSeek request equality; ${requests} offline requests`);
+console.log(`${version}: PASS visible and durable mixed text/tool order, one tool round, two tool rounds, GPT/DeepSeek native Bash and PTY; DeepSeek request equality; ${requests} offline requests`);
