@@ -22,7 +22,7 @@ globalThis.fetch = async (input, init) => {
   assert.ok(expected, 'unexpected request');
   assert.equal(req.url, expected.url);
   assert.equal(req.method, 'POST');
-  expected.check(await req.json());
+  try { expected.check(await req.json()); } catch (e) { console.error(e); throw e; }
   requests++;
   return new Response(expected.body, { headers: { 'content-type': 'text/event-stream' } });
 };
@@ -40,35 +40,41 @@ const base = 'https://fixture.invalid/v1';
 const marker = 'For the selected GPT route';
 const text = (value) => ({ type: 'text', text: value });
 const sse = (type, value) => `event: ${type}\ndata: ${JSON.stringify({type, ...value})}\n\n`;
-function gptResponse(id, answer, label) {
+function gptResponse(id, answer, label, name = 'echo_fixture') {
   const item = label === undefined
     ? { type:'message', id:`msg_${id}`, role:'assistant', status:'completed', content:[{type:'output_text', text:answer, annotations:[]}] }
-    : { type:'function_call', id:`fc_${id}`, call_id:`call_${id}`, name:'echo_fixture', arguments:JSON.stringify({label}), status:'completed' };
+    : { type:'function_call', id:`fc_${id}`, call_id:`call_${id}`, name, arguments:JSON.stringify(name==='echo_fixture'?{label}:label), status:'completed' };
   return sse('response.output_item.added', {output_index:0,item: label === undefined ? {...item,content:[]} : {...item,arguments:''}})
     + (label === undefined ? sse('response.output_text.delta',{output_index:0,delta:answer}) : sse('response.function_call_arguments.delta',{output_index:0,delta:item.arguments}))
     + sse('response.output_item.done', {output_index:0,item})
     + sse('response.completed', {response:{id:`resp_${id}`,model:gpt.model,status:'completed',output:[item]}});
 }
-function gptRequest(id, answer, label, receipts = []) {
-  queue.push({ url: `${base}/responses`, body: gptResponse(id,answer,label), check(body) {
+function gptRequest(id, answer, label, receipts = [], name) {
+  queue.push({ url: `${base}/responses`, body: gptResponse(id,answer,label,name), check(body) {
     assert.equal(body.model,gpt.model);
     assert.equal(body.reasoning.effort,'high');
     assert.match(JSON.stringify(body.input ?? []),new RegExp(marker));
     const tool = body.tools.find(x=>x.name==='echo_fixture');
     assert.deepEqual(tool.parameters.required,['label']);
+    assert.ok(body.tools.some(tool=>tool.name==='bash' && tool.parameters.required.includes('command')));
+    assert.ok(body.tools.some(tool=>tool.name==='terminal_open'));
     const results = body.input.filter(x=>x.type==='function_call_output');
     assert.deepEqual(results.map(x=>x.call_id),receipts.map(([call])=>`call_${call}`));
     for (const [i, [, value]] of receipts.entries()) assert.ok(JSON.stringify(results[i].output).includes(value));
   }});
 }
-function deepseekRequest(observe) {
+function deepseekRequest(observe,{id='ds', name, args, answer='deepseek-ok'}={}) {
+  const block = name ? {type:'tool_use',id:`call_${id}`,name,input:{}} : {type:'text',text:''};
+  const delta = name ? {type:'input_json_delta',partial_json:JSON.stringify(args)} : {type:'text_delta',text:answer};
   const body = sse('message_start',{message:{id:'msg_ds',model:deepseek.model,type:'message',role:'assistant',content:[],usage:{input_tokens:1,output_tokens:0}}})
-    + sse('content_block_start',{index:0,content_block:{type:'text',text:''}})
-    + sse('content_block_delta',{index:0,delta:{type:'text_delta',text:'deepseek-ok'}})
-    + sse('content_block_stop',{index:0}) + sse('message_delta',{delta:{stop_reason:'end_turn'},usage:{output_tokens:1}})
+    + sse('content_block_start',{index:0,content_block:block})
+    + sse('content_block_delta',{index:0,delta})
+    + sse('content_block_stop',{index:0}) + sse('message_delta',{delta:{stop_reason:name?'tool_use':'end_turn'},usage:{output_tokens:1}})
     + sse('message_stop',{});
   queue.push({url:`${base}/messages`,body,check(request) {
     assert.equal(request.model,deepseek.model);
+    assert.ok(request.tools.some(tool=>tool.name==='bash'));
+    assert.ok(request.tools.some(tool=>tool.name==='terminal_open'));
     assert.doesNotMatch(JSON.stringify(request),new RegExp(marker));
     observe(request);
   }});
@@ -76,7 +82,11 @@ function deepseekRequest(observe) {
 async function partition(withPlugin) {
   const ctx = new Context();
   try {
-    await mountAgentLoopTestDependencies(ctx);
+    await mountAgentLoopTestDependencies(ctx,{workingDirectory:true});
+    for (const name of ['dsh-subprocess-local','dsh-bash-local','dsh-shell-env','dsh-tool-bash','dsh-sandbox-policy','dsh-terminal','dsh-terminal-bash','dsh-tool-terminal']) {
+      const module = await import(pkg(name));
+      await ctx.plugin(module.default ?? module, name==='dsh-sandbox-policy'?{mode:'danger-full-access'}:{});
+    }
     if (withPlugin) await ctx.plugin(compat, {routes:[gpt]});
     const profiles = resolveProfiles({[gpt.provider]:{api:'openai-responses',baseURL:base,transport:'sse',models:[{id:gpt.model,contextWindow:16000,maxTokens:256,reasoningEfforts:{high:'high'}}]}});
     ctx.llm.registerAdapter([gpt.provider],new PiAiAdapter({profiles:()=>profiles,resolveApiKey:async()=> 'synthetic',auth:{}}));
@@ -107,6 +117,7 @@ async function partition(withPlugin) {
         assert.equal(queue.length,0);
       } finally { dispose(); }
     }
+    const cliArgs={description:'Print fixture value without writing files',command:`printf '%s\\n' native-bash-ok`};
     if (withPlugin) {
       gptRequest('plain','plain-ok'); await run('plain',gpt,'plain-ok');
       gptRequest('one',null,'first'); gptRequest('one_end','one-ok',undefined,[['one','receipt:first']]);
@@ -115,13 +126,26 @@ async function partition(withPlugin) {
       gptRequest('two_end','two-ok',undefined,[['two_a','receipt:second'],['two_b','receipt:receipt:second']]);
       await run('two',gpt,'two-ok');
       assert.deepEqual(executed,['first','second','receipt:second']);
+      gptRequest('gpt_bash',null,cliArgs,[],'bash');
+      gptRequest('gpt_pty',null,{type:'shell'},[['gpt_bash','native-bash-ok']],'terminal_open');
+      gptRequest('gpt_finish','native-tools-ok',undefined,[['gpt_bash','native-bash-ok'],['gpt_pty','pty-']]);
+      await run('gpt-native-tools',gpt,'native-tools-ok');
     }
     let request;
     deepseekRequest(value=>{request=value;}); await run('deepseek',deepseek,'deepseek-ok');
+    const dsResults=(body, expected)=>{
+      const blocks=body.messages.flatMap(m=>m.content).filter(b=>b?.type==='tool_result');
+      assert.deepEqual(blocks.map(b=>b.tool_use_id),expected.map(([call])=>`call_${call}`));
+      for(const [i,[,value]] of expected.entries()) { assert.equal(blocks[i].is_error,false); assert.ok(JSON.stringify(blocks[i].content).includes(value),JSON.stringify(blocks[i])); }
+    };
+    deepseekRequest(body=>dsResults(body,[]),{id:'ds_bash',name:'bash',args:cliArgs});
+    deepseekRequest(body=>dsResults(body,[['ds_bash','native-bash-ok']]),{id:'ds_pty',name:'terminal_open',args:{type:'shell'}});
+    deepseekRequest(body=>dsResults(body,[['ds_bash','native-bash-ok'],['ds_pty','pty-']]),{answer:'native-tools-ok'});
+    await run('deepseek-native-tools',deepseek,'native-tools-ok');
     return request;
   } finally { await ctx.fiber.dispose(); }
 }
 const baseline = await partition(false);
 assert.deepEqual(await partition(true),baseline,'DeepSeek request changed');
-assert.equal(requests,8);
-console.log(`${version}: PASS text, one tool round, two tool rounds, DeepSeek request equality; ${requests} offline requests`);
+assert.equal(requests,17);
+console.log(`${version}: PASS text, one tool round, two tool rounds, GPT/DeepSeek native Bash and PTY; DeepSeek request equality; ${requests} offline requests`);

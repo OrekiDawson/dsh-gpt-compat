@@ -41,6 +41,8 @@ done
 
 两个版本均用**真实原生 Agent Loop、原生工具注册和 Session**运行：普通文本响应；一次调用及结果回传；两次连续调用，第二次使用第一次回执；原生 DeepSeek Messages 的普通响应，以及有/无插件时出站 JSON 等价。传输由本地固定 SSE 应答，无推理 API 请求。另测默认不启用、精确路由匹配和错误配置拒绝。
 
+**原生 Bash / PTY 对照**：两个协议的模拟出站请求同时包含 `bash` 和 `terminal_open`。两条路线都让原生 `bash` 执行只读 `printf`，验证标准输出及原调用 ID 回到下一模型步骤；之后由原生 `terminal_open` 建立并返回独立 PTY 会话 ID。测试没有用 PTY 模拟 Bash，末尾由测试上下文释放终端。隔离测试不代表用户现用审批配置，也不代表线上模型已修复选参。
+
 尚未在用户实际 Profile 安装，亦没有发起额外 KimiArena/DeepSeek 线上调用，因此未证明真实模型能改善选参，未核验 KimiArena 的实际请求协议或推理参数。真实回归应在明确的现有额度和用户手动选择下进行：普通回复 → 一次工具及回执 → 两次依赖调用 → 原有 DeepSeek 回归；失败时保留脱敏的 schema 形状、入站参数与错误码。
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
