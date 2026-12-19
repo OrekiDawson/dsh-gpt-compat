@@ -7,24 +7,21 @@ function harness() {
   return { sections, ctx: { systemPrompt: { section: x => sections.push(x), getSectionOrder: () => 1000 } } };
 }
 
-test('off by default; exact allowlist does not match other routes', () => {
+test('automatically injects for every GPT-prefixed model across providers', () => {
   const { ctx, sections } = harness();
   apply(ctx);
-  assert.equal(sections.length, 0);
-  const target = { provider: 'kimiarena', model: 'gpt-fixture' };
-  apply(ctx, { routes: [target] });
   assert.equal(sections.length, 1);
   const [section] = sections;
-  assert.match(section.text({ modelSelection: target }), /Omit unused fields/);
-  for (const modelSelection of [undefined, { ...target, provider: 'other' }, { ...target, model: 'gpt-other' }, { provider: 'deepseek-account', model: 'deepseek-flash' }]) {
-    assert.equal(section.text({ modelSelection }), '');
-  }
-});
-
-test('bad configuration fails closed without registration', () => {
-  const { ctx, sections } = harness();
-  for (const routes of [{}, [{ provider: 'deepseek-account', model: 'gpt-fixture' }], [{ provider: 'fixture', model: 'deepseek-flash' }]]) {
-    assert.throws(() => apply(ctx, { routes }), TypeError);
-  }
-  assert.equal(sections.length, 0);
+  for (const modelSelection of [
+    { provider: 'kimiarena', model: 'gpt-6.2-sol' },
+    { provider: 'openai', model: 'gpt-6.1' },
+    { provider: 'custom-provider', model: 'GPT-6.2-preview' },
+  ]) assert.match(section.text({ modelSelection }), /Omit unused fields/);
+  for (const modelSelection of [
+    undefined,
+    { provider: 'deepseek', model: 'deepseek-v3' },
+    { provider: 'openai', model: 'o3' },
+    { provider: 'custom', model: 'claude-sonnet' },
+    { provider: 'custom', model: 'vendor/gpt-6.2' },
+  ]) assert.equal(section.text({ modelSelection }), '');
 });
