@@ -7,19 +7,7 @@ const guidance = [
   'Keep simple answers concise. For a complex task, give one short user-visible sentence about what you will check before the first nontrivial actions. During multiple tool steps, give a brief visible update only when new evidence changes the plan or a decision or blocker matters. Close with the result and its evidence; distinguish completed checks from work still pending. Do not narrate every call or invent progress.',
 ].join(' ');
 
-export function apply(ctx, { routes = [] } = {}) {
-  if (!Array.isArray(routes)) throw new TypeError('routes must be an array of exact provider/model pairs');
-  const targets = new Map();
-  for (const { provider, model } of routes) {
-    if (typeof provider !== 'string' || !provider || provider.trim() !== provider || /^deepseek(?:[-_]|$)/i.test(provider)
-      || typeof model !== 'string' || !/(^|[/])gpt-[^\s]+$/i.test(model) || /\s/.test(model)) {
-      throw new TypeError('Each route needs a non-DeepSeek provider ID and an exact GPT model ID');
-    }
-    const models = targets.get(provider) ?? new Set();
-    models.add(model);
-    targets.set(provider, models);
-  }
-  if (!targets.size) return;
+export function apply(ctx) {
 
   ctx.systemPrompt.section({
     name: 'oreki:gpt-tool-arguments',
