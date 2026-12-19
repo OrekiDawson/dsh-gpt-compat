@@ -26,7 +26,7 @@ export function apply(ctx, { routes = [] } = {}) {
     order: ctx.systemPrompt.getSectionOrder('TOOL_BASH') + 1,
     interpolate: false,
     text({ modelSelection }) {
-      return targets.get(modelSelection?.provider)?.has(modelSelection?.model) ? guidance : '';
+      return /^gpt-/i.test(modelSelection?.model ?? '') ? guidance : '';
     },
   });
 }
