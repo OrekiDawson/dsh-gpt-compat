@@ -13,6 +13,9 @@ const MAX_TEXT_CHARS = 200_000;
 const MAX_ENTRY_TEXT = 20_000;
 const EXCERPT_CHARS = 320;
 
+const success = text => ({ kind: 'success', text });
+const failure = text => ({ kind: 'error', text });
+
 function routeKey(route) {
   if (!route || typeof route.provider !== 'string' || typeof route.model !== 'string') return undefined;
   return `${route.provider}\u0000${route.model}`;
@@ -232,35 +235,36 @@ export function apply(ctx, { routes = [] } = {}) {
   const disposeCommand = ctx.commands.register({
     name: 'gpt-compat-acceptance',
     description: 'Start, inspect, or stop a Session-local GPT compatibility acceptance trace.',
+    input: { hint: 'start | start off | adapt on | adapt off | report | stop' },
     recordInput: false,
     handler({ agent, rawInput = '' }) {
       const action = String(rawInput).trim().toLowerCase();
       const session = agent?.session;
       const route = agent?.model?.current?.();
-      if (!session?.id || !routeKey(route)) return '当前命令没有可用的 Session 或模型路由，未开始验收记录。';
-      if (!isGptRoute(route)) return `当前路由 ${route.provider}/${route.model} 不属于受支持的 GPT 路由，未更改 Session 状态。`;
+      if (!session?.id || !routeKey(route)) return failure('当前命令没有可用的 Session 或模型路由，未开始验收记录。');
+      if (!isGptRoute(route)) return failure(`当前路由 ${route.provider}/${route.model} 不属于受支持的 GPT 路由，未更改 Session 状态。`);
 
       if (action === 'start' || action === 'start on' || action === 'on') {
         sessions.set(session.id, createRecord(session, route, 'on'));
-        return `已在当前 Session 开始验收记录，并临时启用 ${route.provider}/${route.model} 的 GPT 适配提示。发送测试任务后运行 /gpt-compat-acceptance report 查看事件记录；stop 会清除覆盖并恢复常规配置。`;
+        return success(`已在当前 Session 开始验收记录，并临时启用 ${route.provider}/${route.model} 的 GPT 适配提示。发送测试任务后运行 /gpt-compat-acceptance report 查看事件记录；stop 会清除覆盖并恢复常规配置。`);
       }
       if (action === 'start off' || action === 'off') {
         sessions.set(session.id, createRecord(session, route, 'off'));
-        return `已在当前 Session 开始对照记录，并临时关闭该 Session 的 GPT 适配提示。其他 Session 不受影响。`;
+        return success(`已在当前 Session 开始对照记录，并临时关闭该 Session 的 GPT 适配提示。其他 Session 不受影响。`);
       }
       const record = sessions.get(session.id);
-      if (!record) return '当前 Session 尚未开始验收记录。用 /gpt-compat-acceptance start 或 start off 开始。';
+      if (!record) return failure('当前 Session 尚未开始验收记录。用 /gpt-compat-acceptance start 或 start off 开始。');
       if (action === 'adapt on' || action === 'adapt off') {
         record.adaptation = action.endsWith('on') ? 'on' : 'off';
-        return `已将当前 Session 的 GPT 适配提示${record.adaptation === 'on' ? '启用' : '关闭'}；记录继续，其他 Session 不受影响。`;
+        return success(`已将当前 Session 的 GPT 适配提示${record.adaptation === 'on' ? '启用' : '关闭'}；记录继续，其他 Session 不受影响。`);
       }
-      if (action === 'report' || action === 'status' || action === '') return report(record);
+      if (action === 'report' || action === 'status' || action === '') return success(report(record));
       if (action === 'stop') {
         const result = report(record);
         sessions.delete(session.id);
-        return `${result}\n\n记录已停止；该 Session 恢复到插件配置的默认适配行为。`;
+        return success(`${result}\n\n记录已停止；该 Session 恢复到插件配置的默认适配行为。`);
       }
-      return '用法：/gpt-compat-acceptance start | start off | adapt on | adapt off | report | stop';
+      return failure('用法：/gpt-compat-acceptance start | start off | adapt on | adapt off | report | stop');
     },
   });
 
