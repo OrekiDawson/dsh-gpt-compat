@@ -61,6 +61,7 @@ function gptRequest(id, answer, label, receipts = [], name) {
     assert.equal(body.reasoning.effort,'high');
     assert.match(JSON.stringify(body.input ?? []),new RegExp(marker));
     assert.match(JSON.stringify(body.input ?? []),/Keep simple answers concise/);
+    assert.match(JSON.stringify(body.input ?? []),/Do not combine task with status or limit/);
     const tool = body.tools.find(x=>x.name==='echo_fixture');
     assert.deepEqual(tool.parameters.required,['label']);
     assert.ok(body.tools.some(tool=>tool.name==='bash' && tool.parameters.required.includes('command')));
@@ -84,6 +85,7 @@ function deepseekRequest(observe,{id='ds', name, args, answer='deepseek-ok'}={})
     assert.ok(request.tools.some(tool=>tool.name==='terminal_open'));
     assert.doesNotMatch(JSON.stringify(request),new RegExp(marker));
     assert.doesNotMatch(JSON.stringify(request),/Keep simple answers concise/);
+    assert.doesNotMatch(JSON.stringify(request),/Do not combine task with status or limit/);
     observe(request);
   }});
 }
@@ -95,7 +97,7 @@ async function partition(withPlugin) {
       const module = await import(pkg(name));
       await ctx.plugin(module.default ?? module, name==='dsh-sandbox-policy'?{mode:'danger-full-access'}:{});
     }
-    if (withPlugin) await ctx.plugin(compat, {routes:[gpt]});
+    if (withPlugin) await ctx.plugin(compat, {});
     const profiles = resolveProfiles({[gpt.provider]:{api:'openai-responses',baseURL:base,transport:'sse',models:[{id:gpt.model,contextWindow:16000,maxTokens:256,reasoningEfforts:{high:'high'}}]}});
     ctx.llm.registerAdapter([gpt.provider],new PiAiAdapter({profiles:()=>profiles,resolveApiKey:async()=> 'synthetic',auth:{}}));
     const options = resolveAdapterOptions({baseURL:base,thinking:'disabled',maxTokens:128});

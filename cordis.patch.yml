@@ -2,4 +2,3 @@
     - id: oreki-gpt-compat
       name: dsh-gpt-compat
       config:
-        routes: []
