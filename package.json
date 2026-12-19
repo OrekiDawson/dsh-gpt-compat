@@ -7,5 +7,5 @@
   "engines": { "dsh": "0.3.0-rc.3 || 0.3.0-rc.4" },
   "exports": { ".": "./index.js", "./package.json": "./package.json", "./locale/*.json": "./locale/*.json", "./icon": "./icon.svg" },
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
-  "files": ["index.js", "cordis.patch.yml", "locale", "icon.svg", "README.md", "LICENSE"]
+  "files": ["index.js", "cordis.patch.yml", "locale", "icon.svg", "README.md", "LICENSE", "examples"]
 }
