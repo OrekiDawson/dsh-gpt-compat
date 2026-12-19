@@ -9,6 +9,10 @@
 - 无运行时依赖、文件读取、网络、凭据、后台任务或安装脚本。不更改 schema、参数、Reasoning、Provider、审批或沙箱。原生 Agent Loop、会话、工具、MCP 与 Skills 仍由 DSH 管理。
 - 它是**针对已观察现象的提示修补**，不是协议转换器。若入站参数由外层 schema/网关强制补齐，指令可能无效，需对比实际出站 schema 与入站参数后再修对应层，不能在工具执行前偷偷删掉权限字段。
 
+### 原生 Timeline 契约
+
+按运行中 0.3.0-rc.4 所带 `dsh-timeline/src/tools.ts` 核对：`timeline_read` 默认看计划，`task` 看单任务，`status`/`limit` 列叶子；`report` 和 `annotation` 各自独占，`task` 不与 `status` 或 `limit` 混用。执行层校验这些组合，不能假定出站工具 schema 已完整表达互斥规则。`timeline_pull` 的 `next` 和计数是原生树状态，不是项目验收。`timeline_tasks` 使用原生批处理，省略字段不会重写，组状态从叶子得出，`done` 单位可推导状态；插件不调用写操作、不改变状态、不改写 schema 或错误结果。普通等待不等于阻塞，报告或离线检查只完成其自身的验收项。
+
 参考 [Codex 的模型指令组织](https://github.com/openai/codex/blob/main/codex-rs/core/src/context/model_instructions.rs)、[Responses 请求类型](https://github.com/openai/codex/blob/main/codex-rs/codex-api/src/common.rs) 和 [工具调用协议](https://developers.openai.com/api/docs/guides/function-calling)。只借鉴模型指令与协议执行分离的设计，未复制 Codex 代码；协议与 Reasoning 继续由 DSH 原生适配器承担。
 
 ## 手动试用与回滚

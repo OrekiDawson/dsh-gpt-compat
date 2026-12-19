@@ -16,12 +16,20 @@ test('automatically injects for every GPT-prefixed model across providers', () =
     { provider: 'kimiarena', model: 'gpt-6.2-sol' },
     { provider: 'openai', model: 'gpt-6.1' },
     { provider: 'custom-provider', model: 'GPT-6.2-preview' },
-  ]) assert.match(section.text({ modelSelection }), /Omit unused fields/);
+    { provider: 'deepseek-proxy', model: 'gpt-via-proxy' },
+  ]) {
+    const text = section.text({ modelSelection });
+    assert.match(text, /Omit unused fields/);
+    assert.match(text, /Do not combine task with status or limit/);
+    assert.match(text, /done does not certify real-world acceptance/);
+    assert.match(text, /A normal wait is not blocked/);
+  }
   for (const modelSelection of [
     undefined,
     { provider: 'deepseek', model: 'deepseek-v3' },
     { provider: 'openai', model: 'o3' },
     { provider: 'custom', model: 'claude-sonnet' },
     { provider: 'custom', model: 'vendor/gpt-6.2' },
+    { provider: 'custom', model: ['gpt-6.2'] },
   ]) assert.equal(section.text({ modelSelection }), '');
 });
