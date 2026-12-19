@@ -11,13 +11,14 @@ test('off by default; exact allowlist does not match other routes', () => {
   const { ctx, sections } = harness();
   apply(ctx);
   assert.equal(sections.length, 0);
-  const target = { provider: 'kimiarena', model: 'gpt-fixture' };
+  const target = { provider: 'fixture-provider', model: 'gpt-fixture' };
   apply(ctx, { routes: [target] });
-  assert.equal(sections.length, 1);
-  const [section] = sections;
-  assert.match(section.text({ modelSelection: target }), /Omit unused fields/);
+  assert.equal(sections.length, 2);
+  const [tools, collaboration] = sections;
+  assert.match(tools.text({ modelSelection: target }), /Omit unused fields/);
+  assert.match(collaboration.text({ modelSelection: target }), /ordinary user-visible assistant text/);
   for (const modelSelection of [undefined, { ...target, provider: 'other' }, { ...target, model: 'gpt-other' }, { provider: 'deepseek-account', model: 'deepseek-flash' }]) {
-    assert.equal(section.text({ modelSelection }), '');
+    for (const section of sections) assert.equal(section.text({ modelSelection }), '');
   }
 });
 

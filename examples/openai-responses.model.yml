@@ -1,0 +1,6 @@
+# 将 compat.supportsStrictMode 合并到已配置的 GPT 模型项。
+# 仅适用接受 strict 字段的自定义 openai-responses 路由。
+# 这是模型项示例，不是独立的 Profile 或安装包；保留现有 id 和其他字段。
+id: gpt-example
+compat:
+  supportsStrictMode: true
