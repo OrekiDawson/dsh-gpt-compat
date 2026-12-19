@@ -1,0 +1,25 @@
+name: Offline compatibility
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [rc3, rc4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.15.0'
+      - name: Install locked test dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix test/${{ matrix.fixture }}
+      - name: Check bundle and run offline loop
+        run: |
+          node --check index.js
+          node --test test/scope.test.mjs
+          npm pack --dry-run --ignore-scripts
+          env -i PATH="$PATH" timeout 30s node test/smoke.mjs "$PWD/test/${{ matrix.fixture }}"

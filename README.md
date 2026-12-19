@@ -1,0 +1,46 @@
+# DSH GPT Compatibility
+
+面向 DeepSeek Harness 的轻量 Host 插件。它只给指定 GPT 路由补充一小段工具调用指令：不填无关可选项，按校验错误修正参数，不重复失败调用。当前观测到的两类错误是 Bash 收到空 `justification` 和不应出现的 `sandbox_permissions`，以及 `timeline_read` 收到与当前查询模式互斥的空过滤项。
+
+## 兼容与边界
+
+- `0.1.0` 声明并离线测试 DSH **`0.3.0-rc.3`、`0.3.0-rc.4`**。没有承诺其他版本，不改版本门禁。
+- 仅通过 `systemPrompt.section()` 注册内容，并用当前步骤的完整 Provider／model ID 匹配。默认 `routes: []`，不启用任何模型；拒绝对 DeepSeek Provider 配置该指令。
+- 无运行时依赖、文件读取、网络、凭据、后台任务或安装脚本。不更改 schema、参数、Reasoning、Provider、审批或沙箱。原生 Agent Loop、会话、工具、MCP 与 Skills 仍由 DSH 管理。
+- 它是**针对已观察现象的提示修补**，不是协议转换器。若入站参数由外层 schema/网关强制补齐，指令可能无效，需对比实际出站 schema 与入站参数后再修对应层，不能在工具执行前偷偷删掉权限字段。
+
+参考 [Codex 的模型指令组织](https://github.com/openai/codex/blob/main/codex-rs/core/src/context/model_instructions.rs)、[Responses 请求类型](https://github.com/openai/codex/blob/main/codex-rs/codex-api/src/common.rs) 和 [工具调用协议](https://developers.openai.com/api/docs/guides/function-calling)。只借鉴模型指令与协议执行分离的设计，未复制 Codex 代码；协议与 Reasoning 继续由 DSH 原生适配器承担。
+
+## 手动试用与回滚
+
+本包没有自动安装，也不通过 npm 公开发布。先在隔离 Profile 准备副本，将包内 `cordis.patch.yml` 的 `routes: []` 换成已核实的 Provider **路由 ID** 与模型 **请求 ID**，例如：
+
+```yaml
+- insert:
+    - id: oreki-gpt-compat
+      name: dsh-gpt-compat
+      config:
+        routes:
+          - provider: your-gpt-route
+            model: gpt-example
+```
+
+由用户从 DSH 插件管理器添加**该副本**；不改生产 Profile 或既有路由。禁用/移除插件即可停止新注入；当前会话沿用 DSH 原生历史与段落撤销机制，既有文本不会被删除，干净对照用新测试会话。不要将已有 DeepSeek 配置复制进插件，也不要在此填 Base URL 或密钥。
+
+## 验收与复现
+
+在 Node.js 26.15.0 下运行（依赖仅安装到测试目录）：
+
+```sh
+node --test test/scope.test.mjs
+for fixture in rc3 rc4; do
+  npm ci --ignore-scripts --no-audit --no-fund --prefix "test/$fixture" || exit 1
+  env -i PATH="$PATH" timeout 30s node test/smoke.mjs "$PWD/test/$fixture" || exit 1
+done
+```
+
+两个版本均用**真实原生 Agent Loop、原生工具注册和 Session**运行：普通文本响应；一次调用及结果回传；两次连续调用，第二次使用第一次回执；原生 DeepSeek Messages 的普通响应，以及有/无插件时出站 JSON 等价。传输由本地固定 SSE 应答，无推理 API 请求。另测默认不启用、精确路由匹配和错误配置拒绝。
+
+尚未在用户实际 Profile 安装，亦没有发起额外 KimiArena/DeepSeek 线上调用，因此未证明真实模型能改善选参，未核验 KimiArena 的实际请求协议或推理参数。真实回归应在明确的现有额度和用户手动选择下进行：普通回复 → 一次工具及回执 → 两次依赖调用 → 原有 DeepSeek 回归；失败时保留脱敏的 schema 形状、入站参数与错误码。
+
+[![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
